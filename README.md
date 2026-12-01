@@ -16,6 +16,7 @@ from preprocess_hustmotor import load_dg_task
 t = load_dg_task("hustmotor_1024_v1.3.npz", target_domain=0)                  # Task 9: train B2,B3,B4 -> test B1
 t = load_dg_task("hustmotor_1024_v1.3.npz", target_domain=0, norm="rms")      # amplitude-preserving, leak-free
 t = load_dg_task("hustmotor_1024_v1.3.npz", target_domain=0, features=True)   # + 11 time-domain features
+t = load_dg_task("hustmotor_1024_v1.3.npz", target_domain=0, features="shape")  # + 6 shape features (v1.4)
 ```
 Raw data: https://github.com/CHAOZHAO-1/HUSTmotor-multi-modal-dataset (please cite the paper).
 
@@ -33,7 +34,8 @@ Raw data: https://github.com/CHAOZHAO-1/HUSTmotor-multi-modal-dataset (please ci
 | v1.0 | hustmotor_1024.npz | per-window z-score, original, still valid |
 | v1.1 | hustmotor_1024_v1.1.npz | same signals as v1.0, plus rms_v, rms_a, dc_v, dc_a, start |
 | v1.2 | (code only, same data file as v1.1) | `load_dg_task(..., norm="rms")`: leak-free RMS scale per task; replaces hustmotor_1024_rms.npz |
-| v1.3 | hustmotor_1024_v1.3.npz | same signals as v1.1, plus 11 time-domain features `feat_v`, `feat_a` (`load_dg_task(..., features=True)`). **Current default.** |
+| v1.3 | hustmotor_1024_v1.3.npz | same signals as v1.1, plus 11 time-domain features `feat_v`, `feat_a` (`load_dg_task(..., features=True)`). **Current data file.** |
+| v1.4 | (code only, same data file as v1.3) | named feature sets: `features="shape"` (6 scale-free features), `"volume"` (5), list of names; `feature_shuffle_seed` control; `compare_runs.py`. See USAGE section 12. |
 
 Extra arrays: rms_v / rms_a = raw window RMS (DC removed), dc_v / dc_a = removed DC offset,
 start = row in the raw .txt file where the window begins (use it to plot the original signal).

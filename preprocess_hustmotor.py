@@ -70,6 +70,9 @@ def normalise(w: np.ndarray, mode: str) -> np.ndarray:
 # ----------------------------------------------------------- time-domain features
 FEAT_NAMES = ["rms", "var", "peak", "crest", "kurtosis", "clearance", "shape",
               "line_integral", "peak2peak", "skewness", "impulse"]   # Tran et al., Mathematics 12 (2024) 1569, Table 2
+# Named subsets of the 11 features (v1.4). Shape features are ratios, so they do not depend on signal strength.
+SHAPE_FEATURES = ["crest", "kurtosis", "clearance", "shape", "skewness", "impulse"]
+VOLUME_FEATURES = ["rms", "var", "peak", "line_integral", "peak2peak"]
 
 
 def time_features(w: np.ndarray) -> np.ndarray:
@@ -191,7 +194,26 @@ def main():
 
 
 # ------------------------------------------------- helper for the 4 DG tasks (Table 4)
-def load_dg_task(npz_path, target_domain: int, eval_on="test", norm="zscore", features=False):
+def select_features(features, names):
+    """Turn the `features` argument of load_dg_task into a list of column names (in file order)."""
+    if features is True or (isinstance(features, str) and features == "all"):
+        wanted = list(names)
+    elif isinstance(features, str) and features == "shape":
+        wanted = SHAPE_FEATURES
+    elif isinstance(features, str) and features == "volume":
+        wanted = VOLUME_FEATURES
+    elif isinstance(features, (list, tuple)) and len(features) > 0:
+        wanted = list(features)
+    else:
+        raise ValueError("features must be True, 'all', 'shape', 'volume' or a list of feature names")
+    missing = [n for n in wanted if n not in names]
+    if missing:
+        raise ValueError(f"unknown feature name(s) {missing}; available: {list(names)}")
+    return [n for n in names if n in wanted]
+
+
+def load_dg_task(npz_path, target_domain: int, eval_on="test", norm="zscore", features=False,
+                 feature_shuffle_seed=None):
     """Leave-one-domain-out. target_domain 0..3 == Task 9..12 (B1..B4).
     Returns dict of (vib, ac, y) for source-train, source-val(test split) and unseen target.
     eval_on: 'test' (200/class, as in paper) or 'all' (1000/class).
@@ -204,7 +226,15 @@ def load_dg_task(npz_path, target_domain: int, eval_on="test", norm="zscore", fe
 
     features=True (needs a v1.3 file) additionally returns t["train_feat"], t["val_feat"], t["target_feat"],
           each a tuple (vib_features (N,11), acoustic_features (N,11)), standardised (mean 0, std 1) with
-          statistics from THIS task's source-train windows only; t["feat_names"] lists the 11 columns."""
+          statistics from THIS task's source-train windows only; t["feat_names"] lists the 11 columns.
+    features (v1.4) also accepts a named subset instead of True:
+          True or "all" -> the 11 features | "shape" -> the 6 scale-free ones (SHAPE_FEATURES)
+          "volume" -> the 5 strength-dependent ones (VOLUME_FEATURES) | a list of names, e.g. ["crest", "kurtosis"].
+          t["feat_names"] then lists exactly the selected columns, in the order of the file.
+    feature_shuffle_seed (v1.4, control experiment): if an int is given, the selected feature rows are permuted at random
+          inside each split (train, val, target) with that seed. The features keep their distribution but no longer
+          belong to their sample, so they carry no information. A model that gains from the real features but not
+          from the shuffled ones has gained from information, not from the extra inputs."""
     d = np.load(npz_path)
     src = d["domain"] != target_domain
     tgt = ~src
@@ -227,14 +257,22 @@ def load_dg_task(npz_path, target_domain: int, eval_on="test", norm="zscore", fe
     out = {"train": pack(tr), "val": pack(va), "target": pack(te), "train_domains": d["domain"][tr], "scale": scale}
     if features:
         if "feat_v" not in d.files:
-            raise ValueError("features=True needs a v1.3 file (with feat_v / feat_a)")
-        fv, fa = d["feat_v"].astype(np.float64), d["feat_a"].astype(np.float64)
+            raise ValueError("features needs a v1.3 file (with feat_v / feat_a)")
+        names = [str(n) for n in d["feat_names"]]
+        cols = select_features(features, names)
+        idx = [names.index(n) for n in cols]
+        fv, fa = d["feat_v"][:, idx].astype(np.float64), d["feat_a"][:, idx].astype(np.float64)
         mv, sv_ = fv[tr].mean(0), fv[tr].std(0) + 1e-12
         ma, sa_ = fa[tr].mean(0), fa[tr].std(0) + 1e-12
         fv, fa = ((fv - mv) / sv_).astype(np.float32), ((fa - ma) / sa_).astype(np.float32)
+        rng = np.random.default_rng(feature_shuffle_seed) if feature_shuffle_seed is not None else None
         for k, m in (("train", tr), ("val", va), ("target", te)):
-            out[k + "_feat"] = (fv[m], fa[m])
-        out["feat_names"] = [str(n) for n in d["feat_names"]]
+            fvm, fam = fv[m], fa[m]
+            if rng is not None:
+                perm = rng.permutation(len(fvm))
+                fvm, fam = fvm[perm], fam[perm]
+            out[k + "_feat"] = (fvm, fam)
+        out["feat_names"] = [names[i] for i in idx]
     return out
 
 

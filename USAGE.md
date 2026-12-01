@@ -184,3 +184,44 @@ print(t["feat_names"])
 - Raw, unstandardised features are in the file (`np.load(...)["feat_v"]`), for plotting and error analysis (for example: do the samples where sound fails have low acoustic `rms` or `kurtosis`?).
 - Use them as a separate input branch (as in the paper's "1D branch") next to the raw 1024-point signal, or on their own for a quick baseline (e.g. random forest).
 - Amplitude-type features (`rms`, `var`, `peak`, `peak2peak`, `line_integral`) grow strongly with speed, so on the unseen speed they fall outside the training range. Shape-type features (`crest`, `kurtosis`, `skewness`, `shape`, `clearance`, `impulse`) are scale-free and should transfer better. Comparing the two groups is a useful experiment.
+
+## 12. z-score signal + 6 shape features (v1.4): does it beat z-score alone?
+
+v1.4 is **code only**: the data file is still `hustmotor_1024_v1.3.npz` (same checksum). It adds named feature sets to the loader so the question "is z-score + the 6 shape features better than z-score alone?" can be tested fairly.
+
+The 6 shape features (`crest, kurtosis, clearance, shape, skewness, impulse`) describe the *form* of the waveform and do not depend on how loud it is. The other 5 (`rms, var, peak, line_integral, peak2peak`) measure strength and are left out.
+
+```python
+from preprocess_hustmotor import load_dg_task, SHAPE_FEATURES, VOLUME_FEATURES
+f = "hustmotor_1024_v1.3.npz"
+t = load_dg_task(f, target_domain=3, features="shape")                          # z-score signal + 6 shape features
+c = load_dg_task(f, target_domain=3, features="shape", feature_shuffle_seed=0)  # control: same 6 columns, rows shuffled
+Fv_tr, Fa_tr = t["train_feat"]     # (14400, 6) each, standardised with source-train statistics only
+print(t["feat_names"])             # ['crest', 'kurtosis', 'clearance', 'shape', 'skewness', 'impulse']
+```
+
+`features` accepts `False` (default, nothing changes), `True`/`"all"` (11), `"shape"` (6), `"volume"` (5) or a list of names.
+`feature_shuffle_seed=<int>` permutes the feature rows inside train / val / target, so every value is still real but no longer belongs to its window. Vibration and acoustic rows get the same permutation inside a split.
+
+**Model.** Keep your existing CNN on the z-scored signal. Add a small branch: Linear(6 -> 32) -> ReLU for the features of each modality, concatenate with the CNN embedding before the classifier.
+
+**Experiment protocol (all three conditions must share everything except the features):**
+
+| Condition | Input |
+|---|---|
+| A | z-score signal only (current baseline) |
+| B | z-score signal + 6 shape features |
+| C | z-score signal + the same 6 features, shuffled (`feature_shuffle_seed`) |
+
+- Same data version (v1.3), same model code, same paper training settings, same seeds for A, B and C. Use at least 10 seeds on each of Tasks 9-12.
+- Choose the best epoch on **source validation only**, never on the unseen speed.
+- C matters: B has more parameters than A. If B > A but B is not clearly > C, the gain is just extra capacity, not information.
+- Write "data v1.3, features=shape" next to every result.
+
+**Comparing runs.** Save one CSV row per run with columns `condition,task,seed,accuracy` (accuracy in %), then:
+
+```
+python compare_runs.py results.csv --baseline A
+```
+
+It prints mean +/- sd per condition and task, the paired difference against A per seed, a 95% bootstrap interval over seeds and how many seeds were better. If the interval for B - A contains 0, call it "no clear difference".
